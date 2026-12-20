@@ -97,6 +97,13 @@ def register_hr_routes(service,prefix):
         result.update(page=page,limit=size)
         return response(result)
 
+    @bp.route('/details')
+    @require(*HR_ROLES)
+    def details_by_query():
+        uid = request.args.get('employee_id', '')
+        if not uid: raise HRError('Medewerker ontbreekt.')
+        return details(uid)
+
     @bp.route('/details/<uid>')
     @require()
     def details(uid):

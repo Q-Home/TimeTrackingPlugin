@@ -16,6 +16,18 @@ from app.repositories.user_repository import UserRepository
 
 
 class PortalAdminTest(unittest.TestCase):
+    def test_dashboard_source_reads_badges_only_once(self):
+        from app.hr.service import HRService
+        db = mongomock.MongoClient().test
+        db.users.insert_many([dict(username=f"test{i}",role="user") for i in range(12)])
+        args = {"start":"2026-01-05","end":"2026-01-06"}
+        with patch.object(db.badge_logs, "find", wraps=db.badge_logs.find) as reads:
+            rows = list(HRService(db).detailed_rows(args))
+            self.assertEqual(len(rows), 12)
+            self.assertEqual(reads.call_count, 1)
+            for row, detail in rows:
+                self.assertEqual(row["employee"], detail["employee"])
+
     def test_admin_exchange_and_revocation(self):
         mongo = Mock()
         mongo.db = mongomock.MongoClient().test

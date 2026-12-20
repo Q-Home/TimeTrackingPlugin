@@ -81,7 +81,7 @@ class HRService:
                 if exc.status!=409:raise
         raise HRError('Initialisatie is druk bezet. Probeer opnieuw.',409)
 
-    def employees(self, state=None, include_unresolved=False):
+    def employees(self, state=None, include_unresolved=False, *, event_groups=None):
         state = state or self.state()
         result = []
         users=list(self.db.users.find({}))
@@ -97,6 +97,8 @@ class HRService:
             known = {e['id'] for e in result}
             for event in self.db.badge_logs.find({}, {'password':0}):
                 uid = self.resolve(event,state,users)
+                if event_groups is not None:
+                    event_groups.setdefault(uid, []).append(event)
                 if uid not in known:
                     result.append({'id':uid,'username':event.get('username',''),
                         'name':event.get('username') or event.get('user_id') or 'Onopgeloste historische identiteit',
@@ -156,11 +158,12 @@ class HRService:
         corrections = [c for c in state['corrections'] if c['employee_id']==uid]
         return effective_events(raw,corrections)
 
-    def details(self, uid, start, end, state=None, now=None, as_of=None):
+    def details(self, uid, start, end, state=None, now=None, as_of=None, *, employee=None, events=None):
         state = state or self.state()
         if end < start or (end-start).days > 366: raise HRError('Kies een periode van maximaal 367 dagen.')
-        employee = self.employee(uid,state)
-        result = calculate(self.events(uid,state),state,employee,start,end,now,as_of)
+        if employee is None: employee = self.employee(uid,state)
+        if events is None: events = self.events(uid,state)
+        result = calculate(events,state,employee,start,end,now,as_of)
         approvals = [a for a in state['approvals'] if a['employee_id']==uid and a['status'] in {'approved','closed'}]
         for row in result['days']:
             covering = [a for a in approvals if a['start']<=row['date']<=a['end']]
@@ -194,12 +197,16 @@ class HRService:
         state = state or self.state()
         start,end = day(args['start']),day(args['end'])
         if end<start or (end-start).days>366: raise HRError('Kies een periode van maximaal 367 dagen.')
-        for employee in self.employees(state,True):
-            if employee['role'] not in {'user','unknown'} and employee['id'] not in state['profiles'] and not any(a['employee_id']==employee['id'] for a in state['assignments']) and not self.events(employee['id'],state):
-                continue
-            if args.get('employee_id') and args['employee_id']!=employee['id']: continue
+        # Request-local snapshot: resolve badge identities once, never once per employee.
+        grouped = {}
+        for employee in self.employees(state, True, event_groups=grouped):
+            uid = employee['id']
+            if args.get('employee_id') and args['employee_id']!=uid: continue
             if args.get('department') and args['department']!=employee['department']: continue
-            detail = self.details(employee['id'],start,end,state,now,args.get('as_of'))
+            events = effective_events(grouped.pop(uid, []), [c for c in state['corrections'] if c['employee_id']==uid])
+            if employee['role'] not in {'user','unknown'} and uid not in state['profiles'] and not any(a['employee_id']==uid for a in state['assignments']) and not events:
+                continue
+            detail = self.details(uid,start,end,state,now,args.get('as_of'),employee=employee,events=events)
             status=detail['approval_status']
             control='goedgekeurd' if status in {'goedgekeurd','afgesloten'} else 'afwijking' if detail['summary']['anomaly_count'] else 'bezig' if detail['summary']['provisional'] else 'afgesloten' if detail['summary']['work_seconds'] else 'geen_registratie'
             if args.get('status') and args['status'] not in {'alle',status,control}: continue
