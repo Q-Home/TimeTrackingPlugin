@@ -6,6 +6,9 @@
   };
 
   function clearSession() {
+    if ((localStorage.getItem('access_token') || '').startsWith('qt-portal-')) {
+      navigator.sendBeacon('/_qtime/logout');
+    }
     localStorage.removeItem("access_token");
     localStorage.removeItem("username");
     localStorage.removeItem("role");
