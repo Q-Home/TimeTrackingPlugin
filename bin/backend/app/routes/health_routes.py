@@ -1,3 +1,6 @@
+import os
+import hmac
+from flask import request
 from flask import Blueprint, jsonify
 from app.utils.date_helper import DateHelper
 
@@ -35,5 +38,16 @@ def register_health_routes(mongo, api_prefix):
                 "error": str(e),
                 "timestamp": DateHelper.utc_now().isoformat()
             }), 500
+
+    @health_bp.get(f"{api_prefix}/portal/usage")
+    def portal_usage():
+        key = os.environ.get("QTIME_USAGE_TOKEN", "")
+        supplied = request.headers.get("X-QTime-Token", "")
+        if len(key) < 32 or not hmac.compare_digest(key.encode(), supplied.encode()):
+            return jsonify(error="Forbidden"), 403
+        count = mongo.db["users"].count_documents({
+            "role": "user", "blocked": {"$ne": True},
+        })
+        return jsonify(employees=count), 200, {"Cache-Control": "no-store"}
 
     return health_bp
