@@ -26,6 +26,9 @@ jobs:
           php -l bin/host/loxone_adapter.php
           php tests/loxone_adapter_test.php
       - run: python -m unittest discover -s tests -v
+      - name: Verify HTTPS gateway with real Caddy and nginx
+        if: matrix.python-version == '3.12'
+        run: bash tests/qtime_https_smoke.sh
       - name: Check application JavaScript syntax
         shell: bash
         run: |

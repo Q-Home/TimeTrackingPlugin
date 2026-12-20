@@ -76,7 +76,7 @@ def environment_from_containers(containers):
     for name, container in by_name.items():
         envs[name] = dict(item.split('=',1) for item in container.get('Config',{}).get('Env',[]) if '=' in item)
     values = {}
-    for key in ('MONGO_URI','SECRET_KEY','JWT_SECRET_KEY','INTERNAL_API_KEY','INTERNAL_TRUSTED_SUBNETS','FLASK_DEBUG','DOCKER_ENV'):
+    for key in ('MONGO_URI','SECRET_KEY','JWT_SECRET_KEY','INTERNAL_API_KEY','QTIME_SSO_TOKEN','QTIME_USAGE_TOKEN','QTIME_ADMIN_MAP','INTERNAL_TRUSTED_SUBNETS','FLASK_DEBUG','DOCKER_ENV'):
         if key in envs.get('backend',{}):values[key] = envs['backend'][key]
     listener = envs.get('mqtt-listener',{})
     for key in ('MONGO_HOST','MONGO_PORT','MONGO_DB_NAME','MONGO_COLLECTION_NAME','MQTT_BROKER','MQTT_PORT','MQTT_TOPIC','MQTT_STATS_TOPIC','MQTT_PUB_TOPIC','MQTT_USERNAME','MQTT_PASSWORD','BACKEND_API','MQTT_LOG_PAYLOADS'):
@@ -188,6 +188,12 @@ def main():
                 except (OSError, subprocess.CalledProcessError):
                     print('<WARNING> Host scheduling setup failed. Automatic STOP and Loxone task activation must be checked in the installation log.')
             deploy(p['bin'],args.version)
+            gateway = p['bin']/'host/qtime_https.py'
+            if gateway.is_file() and Path('/var/lib/qtime-https/enabled.json').is_file():
+                try:
+                    subprocess.run([sys.executable, str(gateway), 'refresh'], check=True, timeout=330)
+                except (OSError, subprocess.SubprocessError):
+                    print('<WARNING> Controleer Q-Time HTTPS. De lokale tijdsregistratie is bijgewerkt.')
             if host_ready:
                 subprocess.run(['systemctl','start','--no-block','timetracking-auto-close.service'],check=True)
                 print('<OK> Automatic STOP catch-up requested for existing forgotten sessions.')
