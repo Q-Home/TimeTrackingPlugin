@@ -81,7 +81,7 @@ class HRService:
                 if exc.status!=409:raise
         raise HRError('Initialisatie is druk bezet. Probeer opnieuw.',409)
 
-    def employees(self, state=None, include_unresolved=False):
+    def employees(self, state=None, include_unresolved=False, *, event_groups=None):
         state = state or self.state()
         result = []
         users=list(self.db.users.find({}))
@@ -97,6 +97,8 @@ class HRService:
             known = {e['id'] for e in result}
             for event in self.db.badge_logs.find({}, {'password':0}):
                 uid = self.resolve(event,state,users)
+                if event_groups is not None:
+                    event_groups.setdefault(uid, []).append(event)
                 if uid not in known:
                     result.append({'id':uid,'username':event.get('username',''),
                         'name':event.get('username') or event.get('user_id') or 'Onopgeloste historische identiteit',
@@ -156,11 +158,12 @@ class HRService:
         corrections = [c for c in state['corrections'] if c['employee_id']==uid]
         return effective_events(raw,corrections)
 
-    def details(self, uid, start, end, state=None, now=None, as_of=None):
+    def details(self, uid, start, end, state=None, now=None, as_of=None, *, employee=None, events=None):
         state = state or self.state()
         if end < start or (end-start).days > 366: raise HRError('Kies een periode van maximaal 367 dagen.')
-        employee = self.employee(uid,state)
-        result = calculate(self.events(uid,state),state,employee,start,end,now,as_of)
+        if employee is None: employee = self.employee(uid,state)
+        if events is None: events = self.events(uid,state)
+        result = calculate(events,state,employee,start,end,now,as_of)
         approvals = [a for a in state['approvals'] if a['employee_id']==uid and a['status'] in {'approved','closed'}]
         for row in result['days']:
             covering = [a for a in approvals if a['start']<=row['date']<=a['end']]
@@ -190,22 +193,30 @@ class HRService:
         result['audit'] = [a for a in state['audit'] if a.get('employee_id')==uid]
         return result
 
-    def overview(self, args, state=None, now=None):
+    def detailed_rows(self, args, state=None, now=None):
         state = state or self.state()
         start,end = day(args['start']),day(args['end'])
         if end<start or (end-start).days>366: raise HRError('Kies een periode van maximaal 367 dagen.')
-        rows=[]
-        for employee in self.employees(state,True):
-            if employee['role'] not in {'user','unknown'} and employee['id'] not in state['profiles'] and not any(a['employee_id']==employee['id'] for a in state['assignments']) and not self.events(employee['id'],state):
-                continue
-            if args.get('employee_id') and args['employee_id']!=employee['id']: continue
+        # Request-local snapshot: resolve badge identities once, never once per employee.
+        grouped = {}
+        for employee in self.employees(state, True, event_groups=grouped):
+            uid = employee['id']
+            if args.get('employee_id') and args['employee_id']!=uid: continue
             if args.get('department') and args['department']!=employee['department']: continue
-            detail = self.details(employee['id'],start,end,state,now,args.get('as_of'))
+            events = effective_events(grouped.pop(uid, []), [c for c in state['corrections'] if c['employee_id']==uid])
+            if employee['role'] not in {'user','unknown'} and uid not in state['profiles'] and not any(a['employee_id']==uid for a in state['assignments']) and not events:
+                continue
+            detail = self.details(uid,start,end,state,now,args.get('as_of'),employee=employee,events=events)
             status=detail['approval_status']
             control='goedgekeurd' if status in {'goedgekeurd','afgesloten'} else 'afwijking' if detail['summary']['anomaly_count'] else 'bezig' if detail['summary']['provisional'] else 'afgesloten' if detail['summary']['work_seconds'] else 'geen_registratie'
             if args.get('status') and args['status'] not in {'alle',status,control}: continue
             if args.get('anomalies')=='true' and not detail['summary']['anomaly_count']: continue
-            rows.append({'employee':employee,**detail['summary'],'approval_status':status,'control_status':control})
+            yield {'employee':employee,**detail['summary'],'approval_status':status,'control_status':control}, detail
+
+    def overview(self, args, state=None, now=None):
+        state = state or self.state()
+        start,end = day(args['start']),day(args['end'])
+        rows = [row for row, _ in self.detailed_rows(args, state, now)]
         totals={k:sum(r[k] or 0 for r in rows) for k in ('work_seconds','break_seconds','anomaly_count','expected_seconds','balance_seconds')}
         if any(r['expected_seconds'] is None for r in rows):totals['expected_seconds']=totals['balance_seconds']=None
         return {'rows':rows,'total':len(rows),'totals':totals,'revision':state['revision'],'start':str(start),'end':str(end)}
@@ -534,7 +545,7 @@ class HRService:
         raise HRError('Voorstel kon door gelijktijdige wijzigingen nog niet worden vastgelegd.',409)
 
     def csv_export(self,args,now=None):
-        state=self.state();overview=self.overview(args,state,now)
+        state=self.state()
         buffer=io.StringIO(newline='');delimiter=policy(state,day(args['start']))['export_delimiter']
         writer=csv.writer(buffer,delimiter=delimiter)
         writer.writerow(['Personeelsnummer','Naam','Afdeling','Medewerker-ID','Periode van','Periode tot','Datum',
@@ -547,8 +558,8 @@ class HRService:
         def safe(value):
             value=str(value or '')
             return "'"+value if value[:1] in {'=','+','-','@','\t','\r'} else value
-        for employee in [r['employee'] for r in overview['rows']]:
-            details=self.details(employee['id'],day(args['start']),day(args['end']),state,now,args.get('as_of'))
+        for item, details in self.detailed_rows(args, state, now):
+            employee=item['employee']
             for row in details['days']:
                 sources=sorted(set(e['source'] for e in row['events']))
                 writer.writerow([safe(employee['personnel_number']),safe(employee['name']),safe(employee['department']),

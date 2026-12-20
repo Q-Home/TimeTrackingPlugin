@@ -25,6 +25,8 @@ def principal():
     if user.get('role',Roles.USER) not in Roles.WEB_LOGIN:
         raise HRError(Roles.REGISTRATION_ONLY_MESSAGE,403)
     g.hr_principal={'id':str(user['_id']),'username':user['username'],'role':user.get('role','user')}
+    if 'portal_subject' in claims:
+        g.hr_principal['role'] = Roles.HR
     return g.hr_principal
 
 
@@ -60,8 +62,13 @@ def register_hr_routes(service,prefix):
     def payload():
         value=request.get_json(silent=True)
         if not isinstance(value,dict):raise HRError('Verstuur een geldig JSON-object.')
+        # The portal relay forwards the JSON body, not custom headers.
+        value = dict(value)
+        g.qtime_key = value.pop('_qtime_idempotency', '')
         return value
-    def key():return request.headers.get('Idempotency-Key','')
+    def key():
+        key = request.headers.get('Idempotency-Key') or getattr(g, 'qtime_key', '')
+        return key if isinstance(key, str) else ''
     def actor():return principal()['username']
     def period_args():
         values=request.args.to_dict()
@@ -89,6 +96,13 @@ def register_hr_routes(service,prefix):
         result['rows']=result['rows'][(page-1)*size:page*size]
         result.update(page=page,limit=size)
         return response(result)
+
+    @bp.route('/details')
+    @require(*HR_ROLES)
+    def details_by_query():
+        uid = request.args.get('employee_id', '')
+        if not uid: raise HRError('Medewerker ontbreekt.')
+        return details(uid)
 
     @bp.route('/details/<uid>')
     @require()
@@ -137,8 +151,7 @@ def register_hr_routes(service,prefix):
     @require(*HR_ROLES)
     def worklist():
         args=period_args();state=service.state();result=[]
-        for row in service.overview(args,state)['rows']:
-            detail=service.details(row['employee']['id'],day(args['start']),day(args['end']),state,as_of=args.get('as_of'))
+        for row, detail in service.detailed_rows(args, state):
             for item in detail['days']:
                 if item['anomalies']:result.append({'employee':row['employee'],'day':item})
         return response({'rows':result,'requests':[r for r in state['requests'] if r['status']=='open'],
@@ -152,8 +165,7 @@ def register_hr_routes(service,prefix):
         today=now.astimezone(ZoneInfo(policy(state,now.date())['timezone'])).date()
         args={'start':str(today-timedelta(days=30)),'end':str(today)}
         people=[];anomalies=automatic=pending=0;on_break=0
-        for row in service.overview(args,state,now)['rows']:
-            detail=service.details(row['employee']['id'],day(args['start']),today,state,now)
+        for row, detail in service.detailed_rows(args, state, now):
             last=detail['days'][-1]
             if last['provisional']:
                 event=next((e for d in reversed(detail['days']) for e in reversed(d['events'])),{})
@@ -165,7 +177,7 @@ def register_hr_routes(service,prefix):
             pending+=policy(state,today)['approval_required'] and any(d['events'] and not d['provisional'] and d['approval_status']=='te_controleren' for d in detail['days'][:-1])
         return response({'clocked_in':len(people)-on_break,'on_break':on_break,'anomalies':anomalies,
             'automatic_to_review':automatic,'pending_approval':pending,'people':people,
-            'window':args,'notifications_enabled':policy(state,today)['notifications_enabled']})
+            'window':args,'simple_mode':bool(state.get('simple_mode')),'revision':state['revision'],'notifications_enabled':policy(state,today)['notifications_enabled']})
 
     @bp.route('/system')
     @require(*TECH_ROLES)
