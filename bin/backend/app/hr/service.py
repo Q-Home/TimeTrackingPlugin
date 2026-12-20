@@ -190,11 +190,10 @@ class HRService:
         result['audit'] = [a for a in state['audit'] if a.get('employee_id')==uid]
         return result
 
-    def overview(self, args, state=None, now=None):
+    def detailed_rows(self, args, state=None, now=None):
         state = state or self.state()
         start,end = day(args['start']),day(args['end'])
         if end<start or (end-start).days>366: raise HRError('Kies een periode van maximaal 367 dagen.')
-        rows=[]
         for employee in self.employees(state,True):
             if employee['role'] not in {'user','unknown'} and employee['id'] not in state['profiles'] and not any(a['employee_id']==employee['id'] for a in state['assignments']) and not self.events(employee['id'],state):
                 continue
@@ -205,7 +204,12 @@ class HRService:
             control='goedgekeurd' if status in {'goedgekeurd','afgesloten'} else 'afwijking' if detail['summary']['anomaly_count'] else 'bezig' if detail['summary']['provisional'] else 'afgesloten' if detail['summary']['work_seconds'] else 'geen_registratie'
             if args.get('status') and args['status'] not in {'alle',status,control}: continue
             if args.get('anomalies')=='true' and not detail['summary']['anomaly_count']: continue
-            rows.append({'employee':employee,**detail['summary'],'approval_status':status,'control_status':control})
+            yield {'employee':employee,**detail['summary'],'approval_status':status,'control_status':control}, detail
+
+    def overview(self, args, state=None, now=None):
+        state = state or self.state()
+        start,end = day(args['start']),day(args['end'])
+        rows = [row for row, _ in self.detailed_rows(args, state, now)]
         totals={k:sum(r[k] or 0 for r in rows) for k in ('work_seconds','break_seconds','anomaly_count','expected_seconds','balance_seconds')}
         if any(r['expected_seconds'] is None for r in rows):totals['expected_seconds']=totals['balance_seconds']=None
         return {'rows':rows,'total':len(rows),'totals':totals,'revision':state['revision'],'start':str(start),'end':str(end)}
@@ -534,7 +538,7 @@ class HRService:
         raise HRError('Voorstel kon door gelijktijdige wijzigingen nog niet worden vastgelegd.',409)
 
     def csv_export(self,args,now=None):
-        state=self.state();overview=self.overview(args,state,now)
+        state=self.state()
         buffer=io.StringIO(newline='');delimiter=policy(state,day(args['start']))['export_delimiter']
         writer=csv.writer(buffer,delimiter=delimiter)
         writer.writerow(['Personeelsnummer','Naam','Afdeling','Medewerker-ID','Periode van','Periode tot','Datum',
@@ -547,8 +551,8 @@ class HRService:
         def safe(value):
             value=str(value or '')
             return "'"+value if value[:1] in {'=','+','-','@','\t','\r'} else value
-        for employee in [r['employee'] for r in overview['rows']]:
-            details=self.details(employee['id'],day(args['start']),day(args['end']),state,now,args.get('as_of'))
+        for item, details in self.detailed_rows(args, state, now):
+            employee=item['employee']
             for row in details['days']:
                 sources=sorted(set(e['source'] for e in row['events']))
                 writer.writerow([safe(employee['personnel_number']),safe(employee['name']),safe(employee['department']),
