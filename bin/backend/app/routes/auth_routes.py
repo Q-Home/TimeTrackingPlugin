@@ -42,4 +42,9 @@ def register_auth_routes(auth_service, api_prefix):
         """
         return auth_service.login(request.get_json() or {})
 
+    @auth_bp.post(f"{api_prefix}/portal/admin")
+    def portal_admin():
+        from app.portal_admin import exchange
+        return exchange(auth_service)
+
     return auth_bp

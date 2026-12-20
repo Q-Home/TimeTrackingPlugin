@@ -221,7 +221,10 @@
       $('department-filter').innerHTML='<option value="">Alle afdelingen</option>'+[...new Set(state.employees.map(e=>e.department).filter(Boolean))].sort().map(d=>`<option>${esc(d)}</option>`).join('');
       const legacy=new URLSearchParams(location.search).get('legacy_username');if(legacy)state.detail=state.employees.find(e=>e.username===legacy)?.id||null;
     }
-    $('logout').onclick=()=>{localStorage.clear();location.href='index.html';};$('refresh').onclick=()=>reload().catch(fail);
+    $('logout').onclick=()=>{if ((localStorage.getItem('access_token') || '').startsWith('qt-portal-')) {
+      navigator.sendBeacon('/_qtime/logout');
+    }
+    localStorage.clear();location.href='index.html';};$('refresh').onclick=()=>reload().catch(fail);
     $('period').onchange=setPeriod;$('apply-filters').onclick=()=>{state.page=1;reload().catch(fail);};
     $('cancel').onclick=$('modal-close').onclick=()=>$('modal').close();
     await reload();

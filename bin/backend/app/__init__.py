@@ -65,6 +65,12 @@ def create_app():
     badge_repository = BadgeRepository(mongo)
     settings_repository = SettingsRepository(mongo)
 
+    from app.portal_admin import valid_portal_claims
+
+    @jwt.token_verification_loader
+    def check_portal_admin(_header, claims):
+        return valid_portal_claims(user_repository, claims)
+
     auth_service = AuthService(user_repository, log_repository)
     user_service = UserService(user_repository, badge_repository, log_repository)
     badge_service = BadgeService(badge_repository, user_repository, log_repository)
