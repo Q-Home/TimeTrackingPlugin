@@ -15,8 +15,36 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   bindSettingsForm();
+  document.getElementById("badgeInputForm").addEventListener("submit", badgeInput);
+  badgeInput();
   loadSettings();
 });
+
+async function badgeInput(event) {
+  event?.preventDefault();
+  const select = document.getElementById("badgeMode");
+  const button = document.querySelector("#badgeInputForm button");
+  const feedback = document.getElementById("badgeFeedback");
+  button.disabled = select.disabled = true;
+  feedback.textContent = event ? "Opslaan…" : "Laden…";
+  try {
+    const response = await fetch(apiUrl + "/settings/badge-input", {
+      method: event ? "PUT" : "GET",
+      headers: authHeaders(),
+      body: event ? JSON.stringify({mode: select.value}) : undefined,
+    });
+    const data = await response.json();
+    if (!response.ok || !["separate", "toggle"].includes(data.mode)) {
+      throw new Error(data.error || data.message || "Controleer je toegang.");
+    }
+    select.value = data.mode;
+    feedback.textContent = event ? "Badge-invoer opgeslagen." : "";
+    button.disabled = select.disabled = false;
+  } catch (error) {
+    feedback.textContent = "Badge-invoer kon niet worden " +
+      (event ? "opgeslagen. " : "geladen. ") + error.message + " Vernieuw de pagina.";
+  }
+}
 
 function authHeaders() {
   return {

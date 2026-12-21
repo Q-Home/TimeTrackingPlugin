@@ -68,8 +68,8 @@
           <div class="navbar-breadcrumb w-100">
             <div class="tt-page-heading">
               <div class="tt-page-heading__copy">
-                <h4 class="mb-0 text-dark">White-label settings</h4>
-                <p class="mb-0"><span class="text-primary">Branding,</span> pas naam, logo en accentkleur aan.</p>
+                <h4 class="mb-0 text-dark">Instellingen</h4>
+                <p class="mb-0">Stel de badge-invoer en huisstijl van deze Q-Box in.</p>
               </div>
               <div class="tt-page-actions">
                 <span class="tt-admin-pill">Admin only</span>
@@ -83,6 +83,23 @@
     <div id="content-page" class="content-page">
       <div class="container-fluid">
         <div class="row">
+          <div class="col-12">
+            <section class="iq-card">
+              <div class="iq-card-header"><h4 class="card-title mb-0">Badge-invoer</h4></div>
+              <form class="iq-card-body" id="badgeInputForm">
+                <label for="badgeMode">Hoe klokken medewerkers in en uit?</label>
+                <select id="badgeMode" class="form-control mb-2" disabled>
+                  <option value="separate">Aparte codes voor start, stop, pauze en hervatten</option>
+                  <option value="toggle">Eén startcode voor in- en uitklokken, zonder pauzecodes</option>
+                </select>
+                <p>Met één code stuurt Loxone telkens START. De eerste scan klokt in, de volgende klokt uit.
+                  Dubbele scans binnen 5 seconden tellen niet mee. De keuze geldt voor nieuwe scans van alle medewerkers.
+                  Automatische pauzeaftrek blijft apart ingesteld.</p>
+                <button class="btn btn-primary" type="submit" disabled>Badge-invoer opslaan</button>
+                <div id="badgeFeedback" class="mt-2" role="status"></div>
+              </form>
+            </section>
+          </div>
           <div class="col-xl-7">
             <div class="iq-card">
               <div class="iq-card-header">
@@ -151,7 +168,7 @@
   <script src="js/select2.min.js"></script>
   <script src="js/custom.js"></script>
   <script src="js/app-shell.js"></script>
-  <script src="js/settings.js"></script>
+  <script src="js/settings.js?v=1.3.13"></script>
 </body>
 
 </html>

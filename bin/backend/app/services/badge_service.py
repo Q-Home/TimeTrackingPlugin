@@ -211,6 +211,8 @@ class BadgeService:
                     record['provisioning_conflict']=provisioning['identity_key']
                     self.log_repository.warning('Loxone-medewerkerkoppeling vereist controle; bronregistratie blijft bewaard.')
             result = self.badge_repository.insert_badge(record)
+            badge.action = record['action']
+            badge.raw_data = record['raw_data']
             self.log_repository.info(f"Badge log created: {badge.badge_code} - {badge.action}")
 
             return success_response({
