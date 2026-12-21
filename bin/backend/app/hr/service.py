@@ -479,15 +479,71 @@ class HRService:
         result=calculate(self.events(uid,state),state,self.employee(uid,state),start,end,as_of=str(end))
         return fingerprint(result)
 
+    @staticmethod
+    def toggle_input(event, current, state):
+        """Map physical inputs once, using effective events including HR corrections."""
+        action = str(event.get('action')).upper()
+        if action not in {'START', 'SCAN_IN', 'BREAK', 'RETURN'}:
+            return
+        raw = event.get('raw_data') or {}
+        if not isinstance(raw, dict):
+            raw = {'payload': raw}
+        event['raw_data'] = {**raw, 'input_action': action, 'input_mode': 'toggle'}
+        if action in {'BREAK', 'RETURN'}:
+            event['action'] = 'SCAN'
+            event['raw_data']['ignored_reason'] = 'pause_disabled'
+            return
+
+        at = instant(event['timestamp'])
+        rules = policy(state, at.date())
+        zone = ZoneInfo(rules['timezone'])
+        latest = None
+        for row in current:
+            kind = str(row.get('action')).upper()
+            if kind not in {'START', 'STOP', 'SCAN_IN', 'SCAN_OUT'}:
+                continue
+            if kind in {'START', 'SCAN_IN'} and (row.get('_source') == 'automatic'
+                    or (row.get('raw_data') or {}).get('auto_stop')):
+                continue
+            try:
+                entry = (instant(row['timestamp']), row['id'], kind)
+            except (KeyError, ValueError, TypeError):
+                continue
+            if latest is None or entry > latest:
+                latest = entry
+        event['action'] = 'START'
+        if latest is None:
+            return
+        last, _, kind = latest
+        elapsed = at - last
+        if elapsed < timedelta(seconds=5):
+            event['action'] = 'SCAN'
+            event['raw_data']['ignored_reason'] = 'late' if at < last else 'duplicate'
+        elif kind in {'START', 'SCAN_IN'}:
+            # Close night shifts, but leave a forgotten start for HR/auto-stop.
+            if (at.astimezone(zone).date() == last.astimezone(zone).date()
+                    or elapsed <= timedelta(hours=rules['max_open_hours'])):
+                event['action'] = 'STOP'
+
     def reserve_event(self,event):
         from bson import ObjectId
         event.setdefault('_id',ObjectId())
+        source = event.copy()
         for _ in range(12):
+            event.clear()
+            event.update(source)
             before=self.state();state=deepcopy(before);uid=self.resolve(event,state)
             event['employee_id']=uid if not uid.startswith('unresolved:') else None
             date_key=str(instant(event['timestamp']).astimezone(ZoneInfo(policy(state,day(event['timestamp']))['timezone'])).date())
             if not uid.startswith('unresolved:'):
+                toggle = state.get('badge_input') == 'toggle'
+                if toggle and any(p.get('employee_id') == uid for p in state['pending_ingest'].values()):
+                    from time import sleep
+                    sleep(0.05)
+                    continue
                 current=self.events(uid,state)
+                if toggle:
+                    self.toggle_input(event, current, state)
                 self.guard_event_changes(state,uid,current,current+[{**event,'id':str(event['_id'])}],True,'system:ingest','Nieuwe bronregistratie')
             token=identifier();event['_hr_ingest_id']=token
             state['pending_ingest'][token]={'employee_id':uid,'date':date_key,'at':timestamp()}

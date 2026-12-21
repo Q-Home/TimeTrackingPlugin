@@ -39,6 +39,59 @@ class ProvisioningTests(unittest.TestCase):
     def badge(self,**extra):
         payload={'username':'synthetic.new','user_id':'SYNTHETIC-ID-001','action':'START','timestamp':'2026-11-10T08:00Z',**extra}
         return self.client.post('/api/v1/badges/',json=payload,headers={'X-Internal-API-Key':'synthetic-ingress-key'})
+    mode_url = '/api/v1/settings/badge-input'
+
+    def set_mode(self, mode='toggle'):
+        result = self.client.put(self.mode_url, headers=self.headers('technical_admin'), json={'mode': mode})
+        self.assertEqual(result.status_code, 200, result.json)
+        self.assertEqual(result.json['mode'], mode)
+
+    def scan(self, time, action='START', day=10, **extra):
+        response = self.badge(timestamp=f'2026-11-{day}T{time}Z', action=action, **extra)
+        self.assertEqual(response.status_code, 201, response.json)
+        return response.json['data']['action']
+
+    def test_badge_mode_is_technical_and_validated(self):
+        for role in ('hr', 'user'):
+            result = self.client.put(self.mode_url, headers=self.headers(role), json={'mode':'toggle'})
+            self.assertEqual(result.status_code, 403)
+        headers = self.headers('technical_admin')
+        self.assertEqual(self.client.put(self.mode_url, headers=headers, json={'mode':True}).status_code, 400)
+        self.assertEqual(self.client.get(self.mode_url, headers=headers).json['mode'], 'separate')
+
+    def test_toggle_is_per_employee_and_preserves_input(self):
+        self.set_mode()
+        self.assertEqual(self.scan('07:00'), 'START')
+        self.assertEqual(self.scan('07:00:02'), 'SCAN')
+        self.assertEqual(self.scan('07:10', username='second', user_id='second-id'), 'START')
+        self.assertEqual(self.scan('08:00', 'BREAK'), 'SCAN')
+        self.assertEqual(self.scan('08:15', 'RETURN'), 'SCAN')
+        self.assertEqual(self.scan('11:00', 'start'), 'STOP')
+        self.assertEqual(self.scan('11:00:01'), 'SCAN')
+        self.assertEqual(self.scan('10:30'), 'SCAN')
+        self.assertEqual(self.scan('12:00', 'SCAN_IN'), 'START')
+        self.assertEqual(self.scan('16:00'), 'STOP')
+        self.set_mode('separate')
+        self.assertEqual(self.db.badge_logs.count_documents({'action':'STOP','raw_data.input_action':'START'}), 2)
+        self.assertEqual(self.scan('17:00'), 'START')
+        self.assertEqual(self.scan('17:10'), 'START')
+
+    def test_switch_while_paused_then_explicit_stop(self):
+        self.assertEqual(self.scan('07:00'), 'START')
+        self.assertEqual(self.scan('08:00','BREAK'), 'BREAK')
+        self.set_mode()
+        self.assertEqual(self.scan('09:00'), 'STOP')
+        self.assertEqual(self.scan('10:00'), 'START')
+        self.assertEqual(self.scan('11:00','STOP'), 'STOP')
+        self.assertEqual(self.scan('12:00'), 'START')
+
+    def test_night_shift_and_forgotten_stop(self):
+        self.set_mode()
+        self.assertEqual(self.scan('21:00'), 'START')
+        self.assertEqual(self.scan('05:00', day=11), 'STOP')
+        self.assertEqual(self.scan('09:00', day=11), 'START')
+        self.assertEqual(self.scan('09:00', day=12), 'START')
+
     def test_first_registration_creates_a_real_registration_only_employee(self):
         response=self.badge(first_name='Synthetic',last_name='New')
         self.assertEqual(response.status_code,201,response.json)
